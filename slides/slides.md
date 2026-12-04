@@ -68,6 +68,10 @@ src: /pages/coroutines.md
 ---
 
 ---
+src: /pages/capy-corosio.md
+---
+
+---
 src: /pages/stdexec.md
 ---
 

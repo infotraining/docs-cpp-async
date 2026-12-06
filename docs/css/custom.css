@@ -115,7 +115,7 @@ samp {
   --tw-prose-code: rgb(8, 85, 27);
 }
 
-pre.myst-code-body {
+.myst-code-body {
   background-color: #eeea !important;
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.025);
   border: solid 1px #ccc;

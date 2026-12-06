@@ -9,12 +9,11 @@ background: /img/bg/bg2.jpg
 
 # Theoretical Foundations
 
-* The Sender Sub‑Language is built on **continuation-passing style**, **monads**, and **algebraic effects**.  
-Understanding these foundations helps developers reason about async composition.
+* **Continuation-passing style**, **monads**, and **algebraic effects** are useful lenses for reasoning about sender composition.
 
-* Senders are **lazy**, **composable**, and **zero‑allocation** until started.
+* Senders are **lazy** and **composable**. Allocation behavior depends on the sender and its implementation.
 
-> “The Sender Sub-Language is continuation-passing style expressed as composable value types.”
+> Sender pipelines can be understood as continuation-passing style expressed with composable value types.
 
 ---
 
@@ -43,7 +42,7 @@ CPS / Senders & Receivers Style:
 
 * `connect(sndr, rcvr)` - reifies the continuation - it binds a **sender** to its **receiver**, producing an **operation state** that holds the entire work graph as a concrete type.
 
-* `start(op)` - triggers CPS evaluation of the entire compile-time work graph without dynamic allocations or virtual dispatch.
+* `start(op)` - starts the prepared operation state. Implementations may use different allocation or dispatch strategies.
 
 <div class="span-v-2"/>
 
@@ -98,9 +97,9 @@ auto s = ex::just_stopped()
 
 ---
 
-# Theoretical Mapping Table
+# Theoretical Analogies
 
-* Sender operations correspond to well-known PL constructs.
+* Sender operations have useful conceptual parallels to well-known programming-language constructs.
 
 <div class="span-v-2"/>
 
@@ -115,17 +114,17 @@ auto s = ex::just_stopped()
 
 ---
 
-# Theoretical Mapping Table
+# Theoretical Analogies
 
 <div class="span-v-2"/>
 
-| Sender Concept             | Theory                           |
-| -------------------------- | -------------------------------- |
-| `read_env / write_env`     | Reader monad (`ask` / `local`)   |
-| `when_all`                 | parallel composition             |
-| `split`                    | linear logic                     |
-| Async scopes (`associate`) | Region-based lifetime boundaries |
-| `bulk` family              | Data-parallel map primitive      |
+| Sender Concept             | Helpful analogy                |
+| -------------------------- | ------------------------------ |
+| `read_env / write_env`     | Reader-like context passing    |
+| `when_all`                 | Concurrent composition         |
+| `split`                    | Shared-result fan-out           |
+| Async scopes (`associate`) | Structured lifetime management |
+| `bulk` family              | Data-parallel map               |
 
 
 ---
@@ -202,7 +201,7 @@ auto sndr = ex::just_stopped();
   
   * The boundary consumer connecting asynchronous senders to synchronous C++.
   * Blocks the calling thread until the graph completes.
-  * Single point where lazy descriptions are driven to evaluation.
+  * One synchronous way to start a lazy description; other consumers can start senders without blocking.
   * Returns `std::optional<std::tuple<...>>`.
 
 
@@ -489,11 +488,12 @@ auto sndr = ex::schedule_from(pool.get_scheduler(), async_write(fd, buf));
 
 ---
 
-# Environment  
+# Environment
 
-* The pipeline asks its context a question.
+* An environment is queryable context associated with a receiver.
 
-* Senders can read and modify the execution environment.
+* Queries flow from operations toward the receiver's environment; completion signals flow back to the receiver.
+* A sender may also expose its own attributes with `get_env(sender)`; these are distinct from the receiver's environment.
 
 
 ---
@@ -506,54 +506,63 @@ auto sndr = ex::schedule_from(pool.get_scheduler(), async_write(fd, buf));
 
 * `read_env(query)` creates a sender that reads the value associated with query from the receiver's environment and completes with it on the value channel.
 
-* The **sender reads it from the receiver at connection time**, when the environment is known. 
+* The query is evaluated when the operation starts, using the connected receiver's environment.
 
 * Enables context-dependent pipelines that can behave differently depending on which scheduler, allocator, or stop token the enclosing context provides.
 
 </div>
 
 ```cpp
-auto s = 
-    ex::read_env(get_scheduler)
-    | ex::let_value([](auto sch) { return ex::schedule(sch); });
+#include <stdexec/execution.hpp>
+#include <stop_token>
+namespace ex = stdexec;
 
-// Plain C++ equivalent:
-// auto config = load_config();
+auto s =
+    ex::read_env(ex::get_stop_token)
+    | ex::then([](auto token) { return token.stop_requested(); });
+
 ```
 
 ---
 
 ## write_env — Modify Environment
 
-* `write_env(env, sndr)` wraps sndr so that downstream receivers see the additional or overridden entries in `env` - allocator, scheduler, stop token, etc.
+* `write_env(env, sndr)` wraps `sndr` with an environment overlay for that sender and its upstream operations.
 
-*  The wrapped sender and all of its children see the modified environment.
+* The supplied property takes precedence over the same property from the downstream receiver's environment.
 
-* It provides a custom allocator, overrides a scheduler, or injects application-specific context without pushing parameters through every function signature  
+* Use it to provide a custom allocator, override a stop token, or inject application-specific context without adding parameters to every function.
 
 ```cpp
-auto s = ex::write_env(make_env(get_allocator, pool_alloc),
-                       ex::process_file(path));
+std::stop_source source;
+source.request_stop();
+auto s = ex::read_env(ex::get_stop_token)
+    | ex::then([](auto token) { return token.stop_requested(); })
+    | ex::write_env(
+          ex::prop{ex::get_stop_token, source.get_token()});
 
-// Plain C++ equivalent:
-// auto result = process_file(path);
 ```
 
 ---
 
 ## unstoppable — Mask Cancellation
 
-* Shields a sender from ambient cancellation signals.
+* Masks the ambient stop-token query seen by the wrapped sender's upstream operations.
 
-* Ensures that critical operations run to completion regardless of parent stop tokens.
+* It does not force an operation to finish and does not suppress an explicit `set_stopped` completion.
 
-* **Type System Impact:** The sender's completion signatures lose `set_stopped_t()`.
+* Use `upon_stopped` or `let_stopped` to handle a stopped completion.
 
-* **Use Cases:** Transaction commits, resource cleanups, hardware finalization routines.
+* Use selectively when an operation must not observe an ambient stop request; it is not a substitute for cleanup or lifetime management.
 
 
 ```cpp
-auto s = ex::unstoppable(commit_transaction(db, txn));
+#include <stdexec/execution.hpp>
+namespace ex = stdexec;
+
+auto s = ex::just_stopped()
+    | ex::unstoppable
+    | ex::upon_stopped([] { return 7; });
 ```
 
 ---

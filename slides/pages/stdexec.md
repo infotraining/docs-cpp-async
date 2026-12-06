@@ -11,6 +11,7 @@ background: /img/bg/bg1.jpg
 
 - The **Senders/Receivers** model is a new asynchronous programming model introduced in C++26
 - It provides a way to represent and compose asynchronous operations in a more structured and type-safe manner
+- Receivers can provide an **environment** that supplies context, such as a stop token, to connected operations
 
 ---
 
@@ -31,9 +32,9 @@ background: /img/bg/bg1.jpg
 
 - Senders **describe computations** - chunks of work that has **single entry point and single exit point**
 - Senders are designed to be easily combined to build more complex asynchronous workflows - one can express concurrency as a graph, abstracting away explicit threads and synchronization mechanisms
-- Senders are executed lazily; nothing happens until `sync_wait()` is invoked
+- Senders are lazy descriptions; work begins when a consumer starts the connected operation state
 - A sender may start on one thread and end on a different thread
-- Avoiding synchronization - using senders the need for explicit synchronization (like mutexes) is often eliminated, which helps avoid common concurrency problems like races and performance bottlenecks
+- Composition can make dependencies explicit, but shared mutable state may still require synchronization
 - Senders enable **structured concurrency**
 
 ---
@@ -97,8 +98,8 @@ class: white-slide
 
 ## Sender Consumers
 
-* Sender consumers are algorithms that take senders as input and execute the work they describe, typically blocking the calling thread until the sender's work is complete
-* Examples of sender consumers include `sync_wait()` and `sync_wait_with_variant()`, which execute a sender and wait for its completion, returning the result in an appropriate form to the caller
+* Sender consumers start work and handle its completion; they do not produce another sender
+* `sync_wait()` and `sync_wait_with_variant()` block the calling thread, while other consumers can start work without blocking
 
 ---
 class: white-slide
@@ -394,8 +395,8 @@ layout: two-cols-header
 
 ## Sender Sub-Language
 
-* Sender and adaptor pipelines replace C++’s control flow, variable binding, error handling, and iteration with library-level equivalents
-* Example of analogy:
+* Sender and adaptor pipelines offer composable ways to express control flow, value binding, error handling, and iteration.
+* This is an analogy, not a replacement for every language construct:
 
 ::left::
 
@@ -467,11 +468,254 @@ catch (const operation_cancelled& e)
 
 ---
 
-## Sender consumers
+## A Receiver's Environment
 
-- They consume senders but don't produce any senders
-  - `sync_wait(sender auto snd) -> optional<tuple<values-sent-by(snd)>>`
-  - `sync_wait_with_variant()`
+* `get_env(receiver)` obtains the queryable context associated with a receiver.
+* Connected operations can query this environment for contextual properties.
+* This is separate from the sender's completion values and completion channels.
+
+```text
+Sender / adaptors  <--- environment queries ---  Receiver
+Sender / adaptors  --- value / error / stopped ---> Receiver
+```
+
+* A sender may also expose its own attributes through `get_env(sender)`; these are not the receiver's environment.
+
+---
+
+## Environment Queries
+
+* Queries ask for specific properties; an environment does not have to provide every property.
+  * `get_stop_token` — observes a cooperative stop request.
+  * `get_scheduler` or `get_allocator` — available only when an environment supplies them.
+  * `get_completion_scheduler<set_value_t>` — sender completion attribute, not a general receiver-environment query.
+  * `get_forward_progress_guarantee` — queried on a scheduler.
+* In stdexec, a missing `get_stop_token` query yields `never_stop_token`; other queries may have no fallback.
+
+---
+
+## Providing an Environment Query
+
+* An environment can customize a query with a matching `query` member.
+* The query tag selects the property; a method named `get_stop_token()` alone is not this customization.
+
+```cpp
+#include <stdexec/execution.hpp>
+#include <stop_token>
+namespace ex = stdexec;
+
+struct StopEnv {
+    std::stop_token token;
+
+    auto query(ex::get_stop_token_t) const noexcept {
+        return token;
+    }
+};
+```
+
+* A receiver can return this object from its `get_env()` member.
+
+---
+
+## read_env — Query Context
+
+* `read_env(query)` creates a sender that queries the receiver's environment when the operation starts.
+* The query result is sent on the value channel; reading a stop token does not itself stop the operation.
+
+```cpp
+namespace ex = stdexec;
+
+auto observe_stop =
+    ex::read_env(ex::get_stop_token)
+    | ex::then([](auto token) {
+          return token.stop_requested();
+      });
+```
+
+* Use `read_env` when a pipeline should adapt to context supplied by its consumer.
+
+---
+
+## write_env — Supply Context
+
+* `write_env` wraps a sender with an environment overlay for the wrapped sender and its upstream operations.
+* It can provide or override a property without threading it through every function argument.
+* An override is scoped to the wrapped sender; the nearest override to a query determines the value it sees.
+
+```cpp
+std::stop_source source;
+source.request_stop();
+
+auto observe_stop =
+    ex::read_env(ex::get_stop_token)
+    | ex::then([](auto token) {
+          return token.stop_requested();
+      })
+    | ex::write_env(
+          ex::prop{ex::get_stop_token, source.get_token()});
+```
+
+---
+
+## Stop Requests Are Cooperative
+
+* Requesting stop does not forcibly interrupt work or guarantee `set_stopped`; each operation decides how to respond.
+* `unstoppable` masks the ambient stop-token query seen upstream. It does not suppress an explicit `set_stopped` completion.
+* Use `upon_stopped` for a replacement value, or `let_stopped` when recovery starts another sender.
+
+```cpp
+#include <stdexec/execution.hpp>
+namespace ex = stdexec;
+
+auto recovered = ex::just_stopped()
+    | ex::unstoppable
+    | ex::upon_stopped([] { return 7; });
+```
+
+* Here `just_stopped()` still completes as stopped; `upon_stopped` handles that completion.
+
+---
+
+## Custom Sender: What to Provide
+
+* Declare `sender_concept` and the sender's possible `completion_signatures`.
+* Provide `get_env()` for sender attributes; use `ex::env<>` when there are none.
+* Implement `connect(receiver)` to create an operation state that owns the receiver and required work state.
+* The declared signatures must match the completions the operation can actually send.
+
+The examples use the checked-out stdexec API (`namespace ex = stdexec;`).
+
+---
+
+## Sender Type: Describe the Completion
+
+* `completion_signatures` is compile-time metadata describing every way this sender may complete.
+* Each entry is a completion tag with its payload types:
+  * `set_value_t(int)` — `set_value(receiver, int)`.
+  * `set_error_t(std::exception_ptr)` — `set_error(receiver, error)`.
+  * `set_stopped_t()` — `set_stopped(receiver)`.
+* Add an error or stopped signature only if the operation can complete that way; connected receivers must support the declared signatures.
+
+---
+
+## JustIntSender Example
+
+<div class="text-code-08">
+
+```cpp
+struct JustIntSender {
+    using sender_concept = ex::sender_t;
+    using completion_signatures =
+        ex::completion_signatures<ex::set_value_t(int)>; // Only set_value(int) channel is possible
+
+    int value;
+
+    ex::env<> get_env() const noexcept { return {}; }
+
+    template <ex::receiver Receiver>
+    auto connect(Receiver receiver) const {
+        return JustIntOpState<Receiver>{value, std::move(receiver)};
+    }
+
+    template <ex::receiver Receiver>
+    struct JustIntOpState { /* explained in the Operation State section */ };
+};
+
+JustIntSender just_int(int value) {
+    return JustIntSender{value};
+}
+```
+</div>
+
+<!-- This sender declares only `set_value(int)` because its operation has no error or cancellation path. The signatures list possibilities; it does not mean every channel will occur. -->
+
+
+---
+
+## Operation State: Own and Complete
+
+* An operation state is non-copyable and non-movable; keep it alive until completion.
+
+* `start()` is `noexcept` and sends exactly one completion to the receiver.
+
+* This simple operation completes inline. An asynchronous operation would start work and later dispatch one completion.
+
+---
+
+## JustIntOpState Implementation
+
+```cpp
+struct Immovable { /* Non-copyable and non-movable base class */ };
+
+template <ex::receiver Receiver>
+struct JustIntOpState : Immovable {
+    using operation_state_concept = ex::operation_state_t;
+
+    int value;
+    Receiver receiver;
+
+    JustIntOpState(int v, Receiver r)
+        : value(v), receiver(std::move(r)) {}
+
+    void start() noexcept {
+        ex::set_value(std::move(receiver), value);
+    }
+};
+```
+
+---
+
+## Receiver: Handle Every Declared Completion
+
+* A receiver is movable and identifies itself with `receiver_concept`.
+
+* `get_env()` must be `noexcept`; return `ex::env<>` when the receiver provides no properties.
+
+* The receiver must handle every completion signature the connected sender may produce.
+
+* Completion handlers must be `noexcept`; each started operation sends one terminal signal.
+
+---
+
+## StoreReceiver Implementation
+
+```cpp
+struct Result {
+    int value = -1;
+    bool failed = false;
+    bool stopped = false;
+};
+
+struct StoreReceiver {
+    using receiver_concept = ex::receiver_t;
+    Result* result;
+
+    ex::env<> get_env() const noexcept { return {}; }
+    void set_value(int value) noexcept { result->value = value; }
+    void set_error(std::exception_ptr) noexcept { result->failed = true; }
+    void set_stopped() noexcept { result->stopped = true; }
+};
+```
+
+---
+
+## Connect, Start, and Check the Concepts
+
+```cpp
+static_assert(ex::sender<JustIntSender>);
+static_assert(ex::receiver<StoreReceiver>);
+
+int main() {
+    Result result;
+    auto operation = ex::connect(just_int(42), StoreReceiver{&result});
+    ex::start(operation);
+
+    assert(result.value == 42);
+}
+```
+
+* `connect` prepares the operation; `start` begins it.
+* The operation state remains alive until its completion has been delivered.
 
 ---
 

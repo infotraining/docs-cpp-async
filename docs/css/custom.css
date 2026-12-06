@@ -1,10 +1,12 @@
 @import url("https://fonts.googleapis.com/css2?family=Fira+Sans:wght@300;400;600;700&family=Roboto+Condensed:wght@400;700&family=JetBrains+Mono:wght@400;500;600&display=swap");
-@import url("https://fonts.googleapis.com/css2?family=Merriweather:wght@300;400;700&display=swap");
+/* @import url("https://fonts.googleapis.com/css2?family=Merriweather:wght@300;400;700&display=swap"); */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wdth,wght@0,87.5,100..700;1,87.5,100..700&family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&family=Roboto:ital,wght@0,100..900;1,100..900&family=Source+Sans+3:ital,wght@0,200..900;1,200..900&display=swap');
+
 
 /* Custom site styles. Keep this file small and focused. */
 
 body {
-  font-family: "Merriweather", "Roboto Condensed", "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "IBM Plex Sans Semicondensed", "Merriweather", "Roboto Condensed", "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 nav {
@@ -38,19 +40,57 @@ samp {
   font-weight: 500;
 }
 
+.article :where(h1):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-top: 0;
+  margin-bottom: 1em;
+}
+
+.article :where(h2):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-top: 1.8em;
+  margin-bottom: .65em;
+}
+
+.article :where(h3):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-top: 1.45em;
+  margin-bottom: .55em;
+}
+
+.article :where(h4, h5, h6):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-top: 1.2em;
+  margin-bottom: .45em;
+}
+
+.article :where(h1, h2, h3, h4, h5, h6):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  line-height: 1.2;
+}
+
+.article :where(h1, h2, h3, h4, h5, h6) + :where(h1, h2, h3, h4, h5, h6):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-top: .65em;
+}
+
 .article :where(p):not(:where([class~=not-prose],[class~=not-prose] *)) {
-    margin-top: 1.25em;
-    margin-bottom: 1.25em;
-    font-size: 0.9em;
+  margin-block: .85em;
+  font-size: 1rem !important;
+  line-height: 1.5;
 }
 
-.article :where(p + ul):not(:where([class~=not-prose],[class~=not-prose] *)) {
-  margin-top: -0.85em !important;
+.article :where(ul, ol):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-block: .75em 1em;
+  padding-inline-start: 1.6em;
 }
 
-.article :where(ul ul,ul ol,ol ul,ol ol):not(:where([class~=not-prose],[class~=not-prose] *)) {
-    margin-top: .375em !important;
-    margin-bottom: .75em;
+.article-grid > p + ul,
+.article-grid > p + ol {
+  margin-top: -.65em !important;
+}
+
+.article :where(li):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-block: .3em;
+}
+
+.article :where(ul ul, ul ol, ol ul, ol ol):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-block: .35em .5em;
+  padding-inline-start: 1.4em;
 }
 
 .article :where(code):not(:where([class~=not-prose],[class~=not-prose] *)) {
@@ -63,14 +103,8 @@ samp {
     color: #07d3c0;
 }
 
-/* .article :where(p):not(:where([class~=not-prose],[class~=not-prose] *)) {
-    margin-top: 0em !important;
-    margin-bottom: 0em !important;
-} */
-
 .article :where(li>p,dd>p,header>p,footer>p):not(:where([class~=not-prose],[class~=not-prose] *)) {
-    margin-top: .25rem;
-    margin-bottom: .25rem;
+  margin-block: .35em;
 }
 
 :root {
@@ -82,9 +116,9 @@ samp {
 }
 
 pre.myst-code-body {
-  background-color: #f2f2f280 !important;
+  background-color: #eeea !important;
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.025);
-  border: solid 1px #dddddd;
+  border: solid 1px #ccc;
 }
 
 .shadow-md {
@@ -249,4 +283,8 @@ aside.admonition-example > div:first-child > div:first-child {
 
 aside.admonition-example img {
 display: block;
+}
+
+h3 > span > code {
+  font-weight: 600 !important;
 }

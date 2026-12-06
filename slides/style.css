@@ -467,3 +467,7 @@ h1, h2, h3, h4, h5, h6 {
 .slidev-code-wrapper {
     margin-top: 1em !important;
 }
+
+.slidev-layout ul > li >ol > li + li {
+    padding-top: 0.0em;
+}

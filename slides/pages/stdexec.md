@@ -576,6 +576,149 @@ auto recovered = ex::just_stopped()
 
 ---
 
+## Custom Sender: What to Provide
+
+* Declare `sender_concept` and the sender's possible `completion_signatures`.
+* Provide `get_env()` for sender attributes; use `ex::env<>` when there are none.
+* Implement `connect(receiver)` to create an operation state that owns the receiver and required work state.
+* The declared signatures must match the completions the operation can actually send.
+
+The examples use the checked-out stdexec API (`namespace ex = stdexec;`).
+
+---
+
+## Sender Type: Describe the Completion
+
+* `completion_signatures` is compile-time metadata describing every way this sender may complete.
+* Each entry is a completion tag with its payload types:
+  * `set_value_t(int)` — `set_value(receiver, int)`.
+  * `set_error_t(std::exception_ptr)` — `set_error(receiver, error)`.
+  * `set_stopped_t()` — `set_stopped(receiver)`.
+* Add an error or stopped signature only if the operation can complete that way; connected receivers must support the declared signatures.
+
+---
+
+## JustIntSender Example
+
+<div class="text-code-08">
+
+```cpp
+struct JustIntSender {
+    using sender_concept = ex::sender_t;
+    using completion_signatures =
+        ex::completion_signatures<ex::set_value_t(int)>; // Only set_value(int) channel is possible
+
+    int value;
+
+    ex::env<> get_env() const noexcept { return {}; }
+
+    template <ex::receiver Receiver>
+    auto connect(Receiver receiver) const {
+        return JustIntOpState<Receiver>{value, std::move(receiver)};
+    }
+
+    template <ex::receiver Receiver>
+    struct JustIntOpState { /* explained in the Operation State section */ };
+};
+
+JustIntSender just_int(int value) {
+    return JustIntSender{value};
+}
+```
+</div>
+
+<!-- This sender declares only `set_value(int)` because its operation has no error or cancellation path. The signatures list possibilities; it does not mean every channel will occur. -->
+
+
+---
+
+## Operation State: Own and Complete
+
+* An operation state is non-copyable and non-movable; keep it alive until completion.
+
+* `start()` is `noexcept` and sends exactly one completion to the receiver.
+
+* This simple operation completes inline. An asynchronous operation would start work and later dispatch one completion.
+
+---
+
+## JustIntOpState Implementation
+
+```cpp
+struct Immovable { /* Non-copyable and non-movable base class */ };
+
+template <ex::receiver Receiver>
+struct JustIntOpState : Immovable {
+    using operation_state_concept = ex::operation_state_t;
+
+    int value;
+    Receiver receiver;
+
+    JustIntOpState(int v, Receiver r)
+        : value(v), receiver(std::move(r)) {}
+
+    void start() noexcept {
+        ex::set_value(std::move(receiver), value);
+    }
+};
+```
+
+---
+
+## Receiver: Handle Every Declared Completion
+
+* A receiver is movable and identifies itself with `receiver_concept`.
+
+* `get_env()` must be `noexcept`; return `ex::env<>` when the receiver provides no properties.
+
+* The receiver must handle every completion signature the connected sender may produce.
+
+* Completion handlers must be `noexcept`; each started operation sends one terminal signal.
+
+---
+
+## StoreReceiver Implementation
+
+```cpp
+struct Result {
+    int value = -1;
+    bool failed = false;
+    bool stopped = false;
+};
+
+struct StoreReceiver {
+    using receiver_concept = ex::receiver_t;
+    Result* result;
+
+    ex::env<> get_env() const noexcept { return {}; }
+    void set_value(int value) noexcept { result->value = value; }
+    void set_error(std::exception_ptr) noexcept { result->failed = true; }
+    void set_stopped() noexcept { result->stopped = true; }
+};
+```
+
+---
+
+## Connect, Start, and Check the Concepts
+
+```cpp
+static_assert(ex::sender<JustIntSender>);
+static_assert(ex::receiver<StoreReceiver>);
+
+int main() {
+    Result result;
+    auto operation = ex::connect(just_int(42), StoreReceiver{&result});
+    ex::start(operation);
+
+    assert(result.value == 42);
+}
+```
+
+* `connect` prepares the operation; `start` begins it.
+* The operation state remains alive until its completion has been delivered.
+
+---
+
 ## sync_wait()
 
 - `sync_wait()` takes a sender and performs the following steps:

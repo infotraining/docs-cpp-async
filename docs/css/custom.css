@@ -82,9 +82,9 @@ samp {
 }
 
 pre.myst-code-body {
-  background-color: #f2f2f280 !important;
+  background-color: #eeea !important;
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.025);
-  border: solid 1px #dddddd;
+  border: solid 1px #ccc;
 }
 
 .shadow-md {
@@ -249,4 +249,8 @@ aside.admonition-example > div:first-child > div:first-child {
 
 aside.admonition-example img {
 display: block;
+}
+
+h3 > span > code {
+  font-weight: 600 !important;
 }

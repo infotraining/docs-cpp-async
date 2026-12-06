@@ -40,21 +40,57 @@ samp {
   font-weight: 500;
 }
 
+.article :where(h1):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-top: 0;
+  margin-bottom: 1em;
+}
+
+.article :where(h2):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-top: 1.8em;
+  margin-bottom: .65em;
+}
+
+.article :where(h3):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-top: 1.45em;
+  margin-bottom: .55em;
+}
+
+.article :where(h4, h5, h6):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-top: 1.2em;
+  margin-bottom: .45em;
+}
+
+.article :where(h1, h2, h3, h4, h5, h6):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  line-height: 1.2;
+}
+
+.article :where(h1, h2, h3, h4, h5, h6) + :where(h1, h2, h3, h4, h5, h6):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-top: .65em;
+}
+
 .article :where(p):not(:where([class~=not-prose],[class~=not-prose] *)) {
-    margin-top: 1.0em;
-    margin-bottom: 1.0em;
-    /* font-size: 0.9em; */
-    font-size: 1.1em !important;
-    line-height: 1.5;
+  margin-block: .85em;
+  font-size: 1rem !important;
+  line-height: 1.5;
 }
 
-.article :where(p + ul):not(:where([class~=not-prose],[class~=not-prose] *)) {
-  margin-top: -0.85em !important;
+.article :where(ul, ol):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-block: .75em 1em;
+  padding-inline-start: 1.6em;
 }
 
-.article :where(ul ul,ul ol,ol ul,ol ol):not(:where([class~=not-prose],[class~=not-prose] *)) {
-    margin-top: .375em !important;
-    margin-bottom: .75em;
+.article-grid > p + ul,
+.article-grid > p + ol {
+  margin-top: -.65em !important;
+}
+
+.article :where(li):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-block: .3em;
+}
+
+.article :where(ul ul, ul ol, ol ul, ol ol):not(:where([class~=not-prose],[class~=not-prose] *)) {
+  margin-block: .35em .5em;
+  padding-inline-start: 1.4em;
 }
 
 .article :where(code):not(:where([class~=not-prose],[class~=not-prose] *)) {
@@ -68,8 +104,7 @@ samp {
 }
 
 .article :where(li>p,dd>p,header>p,footer>p):not(:where([class~=not-prose],[class~=not-prose] *)) {
-    margin-top: .25rem;
-    margin-bottom: .25rem;
+  margin-block: .35em;
 }
 
 :root {

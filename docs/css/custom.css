@@ -7,8 +7,6 @@
 
 body {
   font-family: "IBM Plex Sans Semicondensed", "Merriweather", "Roboto Condensed", "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: 17px;
-  font-weight: 400;
 }
 
 nav {
@@ -43,10 +41,11 @@ samp {
 }
 
 .article :where(p):not(:where([class~=not-prose],[class~=not-prose] *)) {
-    margin-top: 1.25em;
-    margin-bottom: 1.25em;
+    margin-top: 1.0em;
+    margin-bottom: 1.0em;
     /* font-size: 0.9em; */
     font-size: 1.1em !important;
+    line-height: 1.5;
 }
 
 .article :where(p + ul):not(:where([class~=not-prose],[class~=not-prose] *)) {

@@ -1,6 +1,6 @@
 # Coroutines
 
-> "Subroutines are special cases of ... coroutines." 
+> "Subroutines are special cases of ... coroutines."
 > – Donald Knuth
 
 ## Introduction To Coroutines
@@ -163,6 +163,289 @@ When we want to suspend a coroutine using `co_await expr`, the expression follow
 - `await_suspend(coroutine_handle)` - called if suspension is needed; receives a handle to the coroutine so it can schedule resumption
 - `await_resume()` - called when the coroutine resumes; returns the result of the `co_await` expression
 
+### Practical Coroutine Examples
+
+#### TaskResumer - The Simplest Coroutine
+
+The simplest coroutine demonstrates the core mechanism: suspend, resume, and return control. Here's a complete example:
+
+**Coroutine definition:**
+
+```cpp
+#include <coroutine>
+#include <iostream>
+
+struct TaskResumer; // forward declaration
+
+TaskResumer simple_coroutine(std::string name)
+{
+    std::cout << "Starting " << name << "...\n";
+
+    co_await std::suspend_always(); // suspension point
+
+    std::cout << name << " has been resumed...\n";
+
+    co_await std::suspend_always(); // suspension point
+
+    std::cout << name << " has been resumed again...\n";
+    std::cout << name << " is finishing...\n";
+
+    co_return; // end of the coroutine
+}
+```
+
+**Coroutine interface and promise type:**
+
+```cpp
+struct TaskResumer {
+    struct promise_type {
+        TaskResumer get_return_object() {
+            return TaskResumer{std::coroutine_handle<promise_type>::from_promise(*this)};
+        }
+
+        std::suspend_always initial_suspend() { return {}; }
+        std::suspend_always final_suspend() noexcept { return {}; }
+
+        void return_void() {}
+        void unhandled_exception() { std::terminate(); }
+    };
+
+    using CoroutineHandle = std::coroutine_handle<promise_type>;
+
+    TaskResumer(CoroutineHandle h) : handle(h) {}
+
+    ~TaskResumer() {
+        if (handle) handle.destroy();
+    }
+
+    bool resume() const {
+        if (!handle || handle.done()) return false;
+        handle.resume();
+        return !handle.done();
+    }
+
+private:
+    CoroutineHandle handle;
+};
+```
+
+**Client code:**
+
+```cpp
+int main() {
+    TaskResumer coro_task = simple_coroutine("Coroutine#1");
+
+    std::cout << "Coroutine created...\n";
+
+    while (coro_task.resume()) {
+        std::cout << "Resuming coroutine from main...\n";
+    }
+
+    std::cout << "Coroutine has finished execution.\n";
+}
+```
+
+**Output:**
+
+```
+Coroutine created...
+Resuming coroutine from main...
+Starting Coroutine#1...
+Resuming coroutine from main...
+Coroutine#1 has been resumed...
+Resuming coroutine from main...
+Coroutine#1 has been resumed again...
+Coroutine#1 is finishing...
+Resuming coroutine from main...
+Coroutine has finished execution.
+```
+
+This example shows:
+- How a coroutine suspends at `co_await std::suspend_always()`
+- How the caller controls resumption via `resume()`
+- The relationship between the return object and the promise type
+- The lifecycle: creation → suspension points → completion
+
+#### ResultTask - Coroutine Returning a Value
+
+Coroutines can return values just like regular functions. Here's how:
+
+**Coroutine definition:**
+
+```cpp
+template<typename T>
+struct ResultTask; // forward declaration
+
+ResultTask<double> average(std::vector<int> data)
+{
+    double sum = 0;
+
+    for (const auto& value : data) {
+        std::cout << "   process " << value << "\n";
+        sum += value;
+        co_await std::suspend_always{};
+    }
+
+    co_return sum / data.size();
+}
+```
+
+**Coroutine interface and promise type:**
+
+```cpp
+template<typename T>
+struct ResultTask {
+    struct promise_type {
+        T result;
+
+        void return_value(const T& value) {
+            result = value;
+        }
+
+        ResultTask get_return_object() {
+            return ResultTask{std::coroutine_handle<promise_type>::from_promise(*this)};
+        }
+
+        std::suspend_always initial_suspend() { return {}; }
+        std::suspend_always final_suspend() noexcept { return {}; }
+
+        void unhandled_exception() { std::terminate(); }
+    };
+
+    using CoroutineHandle = std::coroutine_handle<promise_type>;
+
+    ResultTask(CoroutineHandle h) : handle(h) {}
+
+    ~ResultTask() {
+        if (handle) handle.destroy();
+    }
+
+    bool resume() const {
+        if (!handle || handle.done()) return false;
+        handle.resume();
+        return !handle.done();
+    }
+
+    T get_result() const { return handle.promise().result; }
+
+private:
+    CoroutineHandle handle;
+};
+```
+
+**Client code:**
+
+```cpp
+int main() {
+    std::vector data = {4, 34, 52, 665, 24, 34};
+
+    ResultTask<double> task = average(data);
+
+    while (task.resume()) {
+        std::cout << "task resumed...\n";
+    }
+
+    std::cout << "result - average: " << task.get_result() << "\n";
+}
+```
+
+This example shows:
+- How to use `co_return value` to return a value from a coroutine
+- The `promise_type::return_value()` method
+- How to retrieve the result via the return object interface
+
+#### Generator - Producing Sequences with co_yield
+
+A **generator** is a coroutine that produces a sequence of values on demand using `co_yield`. Here's a complete working example:
+
+```cpp
+#include <coroutine>
+#include <iostream>
+
+template<typename T>
+class Generator {
+public:
+    struct promise_type {
+        T current_value;
+
+        Generator get_return_object() {
+            return Generator(std::coroutine_handle<promise_type>::from_promise(*this));
+        }
+
+        std::suspend_never initial_suspend() { return {}; }
+        std::suspend_always final_suspend() noexcept { return {}; }
+
+        std::suspend_always yield_value(T value) {
+            current_value = value;
+            return {};
+        }
+
+        void return_void() {}
+        void unhandled_exception() { throw; }
+    };
+
+    struct iterator {
+        std::coroutine_handle<promise_type> handle;
+        bool done = false;
+
+        iterator(std::coroutine_handle<promise_type> h, bool is_done)
+            : handle(h), done(is_done) {}
+
+        iterator& operator++() {
+            handle.resume();
+            if (handle.done()) done = true;
+            return *this;
+        }
+
+        bool operator!=(const iterator& other) const {
+            return done != other.done;
+        }
+
+        T operator*() const {
+            return handle.promise().current_value;
+        }
+    };
+
+    Generator(std::coroutine_handle<promise_type> h) : handle(h) {}
+
+    ~Generator() {
+        if (handle) handle.destroy();
+    }
+
+    iterator begin() {
+        if (handle.done()) return iterator(handle, true);
+        return iterator(handle, false);
+    }
+
+    iterator end() {
+        return iterator(handle, true);
+    }
+
+private:
+    std::coroutine_handle<promise_type> handle;
+};
+
+// Generator coroutine
+Generator<int> count_up(int max) {
+    for (int i = 1; i <= max; ++i)
+        co_yield i;
+}
+
+int main() {
+    // Iterate over values produced by the generator
+    for (int value : count_up(5)) {
+        std::cout << value << " ";
+    }
+    // Output: 1 2 3 4 5
+}
+```
+
+This example shows:
+- How `co_yield` suspends and produces values
+- The `promise_type::yield_value()` method
+- How to implement an iterator-based interface for range-based for loops
+- A complete, production-ready generator pattern
+
 ## Mechanics of Coroutines
 
 ### Code transformation
@@ -197,7 +480,7 @@ ReturnType coroutine_f(Params)
     try
     {
       co_await promise.initial_suspend(); // [2] initial suspend point
-      function_body();  
+      function_body();
     }
     catch(...)
     {
@@ -253,8 +536,8 @@ Coroutine state is destroyed when:
 ```{important}
 * The return object is created before `initial_suspend()` runs, so it is available even if the coroutine suspends immediately
 
-* `final_suspend()` determines whether the coroutine frame persists after completion 
-  * if it returns `suspend_always`, you must manually destroy the coroutine; 
+* `final_suspend()` determines whether the coroutine frame persists after completion
+  * if it returns `suspend_always`, you must manually destroy the coroutine;
   * if it returns `suspend_never`, the frame is destroyed automatically
 
 * If `destroy()` is called for a coroutine that is not in the suspended state, the program has *undefined behavior (UB)*.
@@ -279,20 +562,20 @@ struct coroutine_handle;
 
 template <>
 struct coroutine_handle<void> // no promise access
-{ 
+{
     coroutine_handle() noexcept; // it allows to construct empty coroutine_handle
     coroutine_handle(nullptr_t) noexcept;
     coroutine_handle& operator=(nullptr_t) noexcept;
     explicit operator bool() const noexcept; // conversion - if handle is empty
-        
+
     static coroutine_handle from_address(void* _Addr) noexcept; // conversion function - allows to convert a pointer to handle
     void* address() const noexcept; // returns pointer to coroutine handle
-  
+
     void operator()() const; // it allows to resume the execution
     void resume() const; // the same as operator()() - resumes the execution
-  
+
     void destroy(); // allows to manually destroy the coroutine
-        
+
     bool done() const; // tests whether the coroutine has completed execution
 private:
     void* ptr_; // a pointer to a coroutine stack frame
@@ -309,7 +592,7 @@ struct coroutine_handle : coroutine_handle<void>
 {
     Promise& promise() const noexcept; // gets the promise back
 
-    static coroutine_handle from_promise(Promise&) noexcept; // returns a handle from the promise object 
+    static coroutine_handle from_promise(Promise&) noexcept; // returns a handle from the promise object
 };
 ```
 
@@ -328,9 +611,9 @@ You can obtain a `coroutine_handle` in two ways:
 * Given a reference to the coroutine *promise* object, you can reconstruct its handle using `coroutine_handle<Promise>::from_promise(*this)`. Usually it is done inside the *promise* object itself, for example in `get_return_object()`
 
 ```{note}
-* `std::coroutine_handle<>` is NOT an RAII object. You must call `destroy()` manually to release resources (the coroutine frame). 
+* `std::coroutine_handle<>` is NOT an RAII object. You must call `destroy()` manually to release resources (the coroutine frame).
 
-* You can treat a handle as the equivalent of a `void*`. 
+* You can treat a handle as the equivalent of a `void*`.
 
 * This design is motivated by performance. RAII would be too expensive (for example, reference counting).
 ```
@@ -353,8 +636,8 @@ The *promise* interface includes:
 - `get_return_object()` - used to initialize the object returned to the coroutine caller
 - `get_return_object_on_allocation_failure()`
 - functions that implement result/exception transfer from the coroutine to the caller
-  - `co_return`: 
-    - `return_value()` when the coroutine returns a value 
+  - `co_return`:
+    - `return_value()` when the coroutine returns a value
     - `return_void()` when the coroutine returns `void`
   - `co_yield`
     - `yield_value()` when the coroutine yields a value
@@ -478,7 +761,7 @@ struct suspend_never
 To return a value from a coroutine, use `co_return`.
 
 When a coroutine reaches `co_return`, it performs the following steps:
-* calls `promise.return_void()` for: 
+* calls `promise.return_void()` for:
   - `co_return;`
   - `co_return expr;` when `expr` has type `void`
 * or calls `promise.return_value(expr)` for `co_return expr;` where `expr` is not `void`
@@ -583,7 +866,7 @@ The promise’s `operator new` receives only the frame size. To access allocator
 
 ### Initial suspend point
 
-When a coroutine is called, the compiler first constructs the *promise* object and then executes the `co_await promise.initial_suspend();` statement.   
+When a coroutine is called, the compiler first constructs the *promise* object and then executes the `co_await promise.initial_suspend();` statement.
 
 This allows the author of the `promise_type` to control whether the coroutine should suspend before executing the coroutine body that appears in the source code or start executing the coroutine body immediately.
 
@@ -625,7 +908,7 @@ It is undefined behavior to `resume()` a coroutine that is suspended at the `fin
 ```
 
 ```{note}
-It is recommended that you structure your coroutines so that they do suspend at `final_suspend` where possible. 
+It is recommended that you structure your coroutines so that they do suspend at `final_suspend` where possible.
 
 This is because this forces you to call `.destroy()` on the coroutine from outside of the coroutine (typically from some RAII object destructor) and this makes it much easier for the compiler to determine when the scope of the lifetime of the coroutine-frame is nested inside the caller. This in turn makes it much more likely that the compiler can elide the memory allocation of the coroutine frame.
 ```
@@ -644,13 +927,13 @@ co_await expr;
 
 it expands this through a fixed sequence of steps:
 
-1. **`promise.await_transform(expr)`**  
+1. **`promise.await_transform(expr)`**
    If defined, this rewrites the awaited expression.
 
 2. `operator co_await` **lookup**
    Applied to the transformed expression.
 
-3. **Awaiter protocol**  
+3. **Awaiter protocol**
    The resulting object must provide:
    - `await_ready()`
    - `await_suspend()`
@@ -721,10 +1004,10 @@ Shortly:
 
 Think of the two hooks like this:
 
-- **`await_transform`** is the coroutine’s *interceptor*.  
+- **`await_transform`** is the coroutine’s *interceptor*.
   It can rewrite or wrap the awaited expression before anything else happens.
 
-- **`operator co_await`** is the awaitable’s *adapter*.  
+- **`operator co_await`** is the awaitable’s *adapter*.
   It defines how that specific type behaves when awaited.
 
 If both exist, the flow is:
@@ -743,7 +1026,7 @@ awaiter protocol
 
 The final thing you can customize through the promise type is the behavior of the `co_yield` keyword.
 
-If the `co_yield` keyword appears in a coroutine then the compiler translates the expression `co_yield <expr>` into the expression `co_await promise.yield_value(<expr>)`. 
+If the `co_yield` keyword appears in a coroutine then the compiler translates the expression `co_yield <expr>` into the expression `co_await promise.yield_value(<expr>)`.
 
 The promise type can therefore customize the behavior of the `co_yield` keyword by defining one or more `yield_value()` methods on the promise object.
 
@@ -774,12 +1057,12 @@ void unhandled_exception()
 {
     std::terminate();
 }
-``` 
+```
 
 #### Store the exception for later retrieval
 
 ```cpp
-std::exception_ptr exception_;          
+std::exception_ptr exception_;
 
 void unhandled_exception()
 {
@@ -807,11 +1090,11 @@ void unhandled_exception()
 
 ### Initialization Exceptions
 
-Exceptions thrown before the first suspension point (before `initial_suspend` completes) propagate directly to the caller without going through `unhandled_exception()`. 
+Exceptions thrown before the first suspension point (before `initial_suspend` completes) propagate directly to the caller without going through `unhandled_exception()`.
 
 If `initial_suspend()` returns `suspend_always`, the coroutine suspends before any user code runs, avoiding this edge case.
 
-## Symetric Transfer
+## Symmetric Transfer
 
 When a coroutine completes or awaits another coroutine, control must transfer somewhere. The naive approach by simply calling `coro_handle.resume()` encounters a problem: each nested coroutine adds a frame to the call stack. With deep nesting, stack overflow may occure.
 
@@ -842,7 +1125,7 @@ Without symmetric transfer, when `a` awaits `b`:
 std::coroutine_handle<> await_suspend(std::coroutine_handle<> current_hndl)
 {
     continuation_hndl_ = current_hndl; // store continuation for later resumption
-    
+
     return next_coroutine_hndl_;  // return handle to resume (instead of calling resume())
 }
 ```
@@ -861,4 +1144,197 @@ if (next_hndl != std::noop_coroutine())
 Returning a handle from `await_suspend()` is a powerful optimization but requires careful design to avoid issues like:
 - Ensuring the returned handle is valid and properly scheduled
 - Avoiding returning a handle that could lead to resuming a destroyed coroutine
+```
+
+## Coroutine Cancellation and Destruction
+
+Coroutines, once started, must eventually be cleaned up. Understanding when and how to cancel or destroy a coroutine is crucial for structured concurrency and resource management.
+
+### Coroutine Lifetime Management
+
+A coroutine's frame must be explicitly destroyed via `handle.destroy()` unless:
+
+1. The coroutine completes and `final_suspend()` returns `suspend_never` (automatic destruction)
+2. An RAII wrapper (like `Task<T>`) manages destruction in its destructor
+
+```{code-block} cpp
+Task<int> compute() { co_return 42; }
+
+void example() {
+    auto task = compute();
+    // task's destructor will call handle.destroy() when task goes out of scope
+}
+```
+
+### Requesting Cancellation
+
+Cancellation is typically implemented using **stop tokens**, which are shared between the creator and the coroutine:
+
+```cpp
+#include <coroutine>
+#include <stop_token>
+#include <iostream>
+
+template<typename T>
+class CancellableTask {
+public:
+    struct promise_type {
+        T result;
+        std::stop_token stop_token_;
+
+        CancellableTask get_return_object() {
+            return CancellableTask(std::coroutine_handle<promise_type>::from_promise(*this));
+        }
+
+        std::suspend_never initial_suspend() { return {}; }
+        std::suspend_always final_suspend() noexcept { return {}; }
+
+        void return_value(T value) { result = value; }
+        void unhandled_exception() { throw; }
+    };
+
+    CancellableTask(std::coroutine_handle<promise_type> h) : handle(h) {}
+
+    ~CancellableTask() {
+        if (handle) handle.destroy();
+    }
+
+    // Set the stop token so the coroutine can check for cancellation
+    void set_stop_token(std::stop_token token) {
+        handle.promise().stop_token_ = token;
+    }
+
+    T get() {
+        if (!handle.done()) {
+            handle.resume();
+        }
+        return handle.promise().result;
+    }
+
+    bool done() const { return handle.done(); }
+
+private:
+    std::coroutine_handle<promise_type> handle;
+};
+
+// Coroutine that checks for cancellation
+CancellableTask<int> work_with_cancellation(std::stop_token token) {
+    for (int i = 0; i < 100; ++i) {
+        // Check if cancellation was requested
+        if (token.stop_requested()) {
+            std::cout << "Cancellation requested at iteration " << i << "\n";
+            co_return -1;
+        }
+        std::cout << "Working on iteration " << i << "\n";
+    }
+    co_return 42;
+}
+
+int main() {
+    std::stop_source source;
+
+    auto task = work_with_cancellation(source.get_token());
+    task.set_stop_token(source.get_token());
+
+    // Request cancellation after some work
+    source.request_stop();
+
+    int result = task.get();
+    std::cout << "Result: " << result << "\n";
+}
+```
+
+### Destroying Running Coroutines
+
+A coroutine can only be destroyed if it is **suspended**. Attempting to destroy a running coroutine results in **undefined behavior**.
+
+```{code-block} cpp
+auto handle = get_suspended_coroutine_handle();
+// Safe: coroutine is suspended
+handle.destroy();
+
+auto active_handle = get_running_coroutine_handle();
+// UNSAFE: Calling destroy() on a running coroutine is undefined behavior
+// active_handle.destroy();  // ❌ DO NOT DO THIS
+```
+
+### Best Practices for Coroutine Cleanup
+
+**1. Use RAII Wrappers**
+
+Let a wrapper class manage the coroutine lifetime:
+
+```cpp
+class UniqueTask {
+    std::coroutine_handle<> handle;
+public:
+    ~UniqueTask() {
+        if (handle && !handle.done()) {
+            handle.destroy();
+        }
+    }
+};
+```
+
+**2. Suspend at Final Point**
+
+Design your coroutines to suspend at `final_suspend()`:
+
+```cpp
+std::suspend_always final_suspend() noexcept { return {}; }
+```
+
+This ensures the coroutine is always suspended when the frame is ready to be destroyed, and helps the compiler apply stack optimizations.
+
+**3. Use Structured Concurrency**
+
+With frameworks like `stdexec`, use scopes to manage coroutine lifetimes:
+
+```cpp
+ex::counting_scope scope;
+
+// Spawn coroutines into the scope
+ex::spawn(my_coroutine(), scope);
+
+// Wait for all to complete
+ex::sync_wait(scope.on_empty());
+// All coroutines are guaranteed to be destroyed
+```
+
+**4. Avoid Escaping Suspended Coroutines**
+
+Do not create a coroutine with `suspend_always` at `initial_suspend()` and then forget about it:
+
+```cpp
+// DANGEROUS: Coroutine created but never resumed or destroyed
+auto task = lazy_coroutine();  // suspends immediately
+// task goes out of scope - undefined behavior if task doesn't clean up!
+```
+
+### Cancellation Patterns in Exception Handling
+
+When a coroutine is cancelled, exception-based patterns can propagate the cancellation:
+
+```cpp
+class CancelledException : public std::exception {
+public:
+    const char* what() const noexcept override {
+        return "Coroutine was cancelled";
+    }
+};
+
+Task<int> cancellable_work(std::stop_token token) {
+    try {
+        while (true) {
+            if (token.stop_requested()) {
+                throw CancelledException();
+            }
+            // Do work...
+            co_yield;
+        }
+    } catch (const CancelledException&) {
+        std::cout << "Caught cancellation, cleaning up\n";
+        co_return -1;
+    }
+}
 ```

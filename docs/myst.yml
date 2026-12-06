@@ -38,8 +38,9 @@ project:
     - file: index.md                      # the landing page
     - file: content/1_intro.md
     - file: content/2_coroutines.md
-    - file: content/3_senders_receivers.md 
-    - file: content/4_sender_sub_language.md
+    - file: content/3_capy_corosio.md
+    - file: content/4_senders_receivers.md
+    - file: content/5_sender_sub_language.md
     # - file: content/4_iouring.md
     # - file: content/_cheat_sheet.md
     

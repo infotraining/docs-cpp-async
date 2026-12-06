@@ -521,12 +521,10 @@ to their upstream sender. Thus, environment queries travel **toward the
 beginning** of the chain; completion signals travel **toward the final
 receiver**. These are separate mechanisms:
 
-```mermaid
-flowchart LR
-    S[Sender] -->|Completion signal| A[Adaptors]
-    A -->|Completion signal| R[Final receiver]
-    R -->|Environment and stop token| A
-    A -->|Environment and stop token| S
+```{image} ./figures/Senders-Receivers-Env.svg
+:alt: receiver
+:align: center
+:width: 90%
 ```
 
 Requesting stop is cooperative: it does not automatically interrupt work or
@@ -992,6 +990,120 @@ execution::start(state);
 // kept alive until the operation finishes
 ```
 
+## Asynchronous scopes
+
+Asynchronous scopes provide a mechanism for structured concurrency: they define a region of code where multiple asynchronous operations can be spawned, and ensure that all spawned work completes before the scope exits. This prevents common concurrency bugs like orphaned tasks or premature cleanup of resources.
+
+An asynchronous scope is typically implemented through a `counting_scope` or similar primitive that tracks the number of active operations and ensures orderly shutdown.
+
+### The counting_scope pattern
+
+A `counting_scope` maintains a count of active operations:
+
+```cpp
+#include <stdexec/execution.hpp>
+
+namespace ex = stdexec;
+
+int main() {
+    // Create an asynchronous scope
+    ex::counting_scope scope;
+
+    // Spawn a task into the scope
+    ex::spawn(ex::just(42)
+        | ex::then([](int value) {
+              std::cout << "Task 1: " << value << "\n";
+              return value * 2;
+          }),
+        scope);
+
+    // Spawn another task
+    ex::spawn(ex::just(10)
+        | ex::then([](int value) {
+              std::cout << "Task 2: " << value << "\n";
+              return value + 5;
+          }),
+        scope);
+
+    // Wait for all spawned tasks to complete
+    ex::sync_wait(scope.on_empty());
+
+    std::cout << "All tasks completed\n";
+}
+```
+
+### Key properties of asynchronous scopes
+
+**Structured concurrency**: All child tasks must complete before the scope exits. This is enforced automatically; the scope tracks active operations and blocks (or signals completion) only when all are done.
+
+**Non-blocking spawn**: Calling `spawn()` does not block. It enqueues the work and returns immediately, allowing you to spawn multiple tasks in rapid succession.
+
+**on_empty() signal**: The `on_empty()` member function returns a sender that completes when the scope becomes empty—that is, when all spawned tasks have finished.
+
+**Exception safety**: If a spawned task completes with an error, the scope captures that error. When you await `on_empty()`, the error is propagated, ensuring error conditions are not silently ignored.
+
+### Coordinating with the scope
+
+A typical pattern is to spawn tasks and then await the scope's empty signal:
+
+```cpp
+#include <stdexec/execution.hpp>
+
+namespace ex = stdexec;
+
+void spawn_work(ex::counting_scope& scope, int id) {
+    ex::spawn(ex::schedule(some_scheduler)
+        | ex::then([id] {
+              std::cout << "Starting work " << id << "\n";
+              return perform_async_task(id);
+          })
+        | ex::upon_error([id](std::exception_ptr ep) {
+              std::cout << "Error in task " << id << "\n";
+              return 0; // recovery
+          }),
+        scope);
+}
+
+int main() {
+    ex::counting_scope scope;
+
+    // Spawn multiple independent tasks
+    for (int i = 0; i < 10; ++i) {
+        spawn_work(scope, i);
+    }
+
+    // Wait for all tasks to finish
+    auto results = ex::sync_wait(scope.on_empty());
+    // scope is now empty and all work is complete
+}
+```
+
+### Nested scopes
+
+Scopes can be nested: a task spawned into an outer scope can itself create and use an inner scope. When the inner scope exits, its work is complete, and the task continues. This allows for hierarchical work decomposition:
+
+```cpp
+ex::counting_scope outer_scope;
+
+auto work = ex::just()
+    | ex::then([&outer_scope] {
+          ex::counting_scope inner_scope;
+          // Spawn work into inner_scope
+          for (int i = 0; i < 5; ++i) {
+              ex::spawn(ex::just(i)
+                  | ex::then([](int x) { return x * 2; }),
+                  inner_scope);
+          }
+          // Wait for inner work to complete
+          ex::sync_wait(inner_scope.on_empty());
+          // Return result to outer work
+          return 42;
+      });
+
+ex::spawn(work, outer_scope);
+ex::sync_wait(outer_scope.on_empty());
+```
+
 ## Writing sender
 
 Let's try to implement a simplest sender that just sends a single value through the value channel:
@@ -999,18 +1111,18 @@ Let's try to implement a simplest sender that just sends a single value through 
 ```cpp 
 #include <stdexec/execution.hpp>
 
-namespace execution = stdexec;
+namespace ex = stdexec;
 
 struct JustIntSender
 {
     // this is a sender type - required by the sender concept
-    using sender_concept = execution::sender_t;
+    using sender_concept = ex::sender_t;
 
     // how this sender completes - required by the sender concept
-    using completion_signatures = execution::completion_signatures<execution::set_value_t(int)>;
+    using completion_signatures = ex::completion_signatures<ex::set_value_t(int)>;
 
     // no environment to provide - required by the sender concept
-    execution::env<> get_env() const noexcept { return {}; }
+    ex::env<> get_env() const noexcept { return {}; }
 
     int value_to_send_;
 
@@ -1018,7 +1130,7 @@ struct JustIntSender
         : value_to_send_(value)
     { }
 
-    template <execution::receiver Receiver>
+    template <ex::receiver Receiver>
     auto connect(Receiver receiver)
     {
         return Details::JustIntOpState{.value_to_send_ = value_to_send_, .receiver_ = std::move(receiver)};
@@ -1030,13 +1142,14 @@ struct JustIntSender
     }
 };
 ```
+
 Writing a sender involves defining a type that models the sender concept, which defines a few requirements:
 
-First, we define a inner type `sender_concept` that alliases `execution::sender_t` to indicate that this type models the sender concept. 
+First, we define a inner type `sender_concept` that alliases `ex::sender_t` to indicate that this type models the sender concept. 
 
 Second, we define a inner type `completion_signatures` that specifies the completion signatures of this sender, which in this case is just a single value channel that sends an `int`. Doing this, we indicate that this sender will complete by calling `set_value(int)` on the receiver.
 
-A sender must also provide a `get_env()` function that returns the environment associated with the sender. In this case, we return an empty environment - `execution::env<>{}`.
+A sender must also provide a `get_env()` function that returns the environment associated with the sender. In this case, we return an empty environment - `ex::env<>{}`.
 
 Finally, we implement the `connect()` function, which takes a receiver and returns an operation state. The operation state is responsible for managing the work that will be performed when the sender is started, and it ensures that one of the completion operations will be called on the receiver when the work is done. In this case, we create a simple operation state that holds the value to send and the receiver, and when started, it will call `set_value(value_to_send_)` on the receiver.
 
@@ -1052,25 +1165,25 @@ namespace Details
         Immovable& operator=(const Immovable&) = delete;
     };
 
-    template <execution::receiver Receiver>
+    template <ex::receiver Receiver>
     struct JustIntOpState : Immovable
     {
         int value_to_send_;
         Receiver receiver_;
 
         // this is an operation state type - required by the operation state concept
-        using operation_state_concept = execution::operation_state_t;
+        using operation_state_concept = ex::operation_state_t;
 
         // the actual work - just send the value to the receiver - required by the operation state concept
         void start() noexcept
         {
-            execution::set_value(std::move(receiver_), value_to_send_);
+            ex::set_value(std::move(receiver_), value_to_send_);
         }
     };
 } // namespace Details
 ```
 
-The operation state is a simple struct that holds the value to send and the receiver. It models the operation state concept by defining an inner type `operation_state_concept` that alliases `execution::operation_state_t`, and by implementing a `start()` function that performs the actual work of sending the value to the receiver.
+The operation state is a simple struct that holds the value to send and the receiver. It models the operation state concept by defining an inner type `operation_state_concept` that alliases `ex::operation_state_t`, and by implementing a `start()` function that performs the actual work of sending the value to the receiver.
 
 The `start()` function is marked `noexcept` because it is not allowed to throw exceptions. If an exception is thrown from `start()`, the behavior is undefined. In this case, since we are just calling `set_value()` on the receiver, which is also not allowed to throw, we can safely mark `start()` as `noexcept`.
 

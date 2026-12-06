@@ -4,7 +4,7 @@
 /* Custom site styles. Keep this file small and focused. */
 
 body {
-  font-family: "Merriweather", "Roboto Condensed", "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "IBM Plex Sans Semicondensed", "Merriweather", "Roboto Condensed", "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 nav {
@@ -41,7 +41,7 @@ samp {
 .article :where(p):not(:where([class~=not-prose],[class~=not-prose] *)) {
     margin-top: 1.25em;
     margin-bottom: 1.25em;
-    font-size: 0.9em;
+    /* font-size: 0.9em; */
 }
 
 .article :where(p + ul):not(:where([class~=not-prose],[class~=not-prose] *)) {

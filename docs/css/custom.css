@@ -20,6 +20,17 @@ h4,
 h5,
 h6 {
   font-family: "Roboto Condensed", "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #333 !important;
+}
+
+.dark h1,
+.dark h2,
+.dark h3,
+.dark h4,
+.dark h5,
+.dark h6 {
+  font-family: "Roboto Condensed", "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #d6d6d6 !important;
 }
 
 #title-page h2 {

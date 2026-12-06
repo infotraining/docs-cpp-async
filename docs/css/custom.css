@@ -38,6 +38,7 @@ kbd,
 samp {
   font-family: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
   font-weight: 500;
+  line-height: 1.5em;
 }
 
 .article :where(h1):not(:where([class~=not-prose],[class~=not-prose] *)) {
